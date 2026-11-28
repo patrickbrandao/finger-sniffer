@@ -1,0 +1,25 @@
+20:33:16 relógio: servidor − local = 2.169832ms (ida e volta 18.620083ms)
+20:33:16 servidor na versão v0.5.2-139-g2f65b32 (versions_match=true)
+20:33:18 carga: 100 novas/s, até 400 simultâneas, vida 3.8s, 10m0s (aquecimento 30s), mix h3=1, origem mac
+20:33:48 t= 30s abertas=3002 simultâneas=381 (máx 384) eventos ws=28234
+20:34:18 t= 60s abertas=6002 simultâneas=381 (máx 385) eventos ws=55543
+20:34:48 t= 90s abertas=9003 simultâneas=381 (máx 385) eventos ws=85327
+20:35:18 t=120s abertas=12003 simultâneas=381 (máx 385) eventos ws=111420
+20:35:48 t=150s abertas=15004 simultâneas=381 (máx 385) eventos ws=142383
+20:36:18 t=180s abertas=18004 simultâneas=381 (máx 387) eventos ws=172204
+20:36:48 t=210s abertas=20932 simultâneas=381 (máx 400) eventos ws=188744
+20:37:18 t=240s abertas=23933 simultâneas=381 (máx 400) eventos ws=209655
+20:37:48 t=270s abertas=26933 simultâneas=381 (máx 400) eventos ws=233114
+20:38:18 t=300s abertas=29934 simultâneas=381 (máx 400) eventos ws=253099
+20:38:48 t=330s abertas=32935 simultâneas=381 (máx 400) eventos ws=270075
+20:39:18 t=360s abertas=35936 simultâneas=381 (máx 400) eventos ws=290799
+20:39:48 t=390s abertas=38902 simultâneas=381 (máx 400) eventos ws=310606
+20:40:18 t=420s abertas=41902 simultâneas=381 (máx 400) eventos ws=325326
+20:40:48 t=450s abertas=44892 simultâneas=377 (máx 400) eventos ws=342394
+20:41:18 t=480s abertas=47893 simultâneas=381 (máx 400) eventos ws=360011
+20:41:48 t=510s abertas=50887 simultâneas=381 (máx 400) eventos ws=382204
+20:42:18 t=540s abertas=53887 simultâneas=381 (máx 400) eventos ws=406174
+20:42:48 t=570s abertas=56807 simultâneas=386 (máx 400) eventos ws=420812
+20:43:18 fim da geração: 59795 abertas, 205 puladas (teto), esperando as conexões terminarem
+20:51:34 relógio no fim: 4.536264ms (deriva 2.366432ms)
+20:51:35 dados em tmp/load/raw/h3-433c-mac10

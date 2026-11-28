@@ -1,0 +1,15 @@
+20:22:25 relógio: servidor − local = 6.90717ms (ida e volta 18.560417ms)
+20:22:25 servidor na versão v0.5.2-139-g2f65b32 (versions_match=true)
+20:22:27 carga: 100 novas/s, até 400 simultâneas, vida 3.8s, 5m0s (aquecimento 30s), mix h3=1, origem mac
+20:22:57 t= 30s abertas=3002 simultâneas=381 (máx 383) eventos ws=20805
+20:23:27 t= 60s abertas=6002 simultâneas=381 (máx 387) eventos ws=43728
+20:23:57 t= 90s abertas=9003 simultâneas=381 (máx 387) eventos ws=66228
+20:24:27 t=120s abertas=11744 simultâneas=381 (máx 400) eventos ws=78977
+20:24:57 t=150s abertas=14645 simultâneas=381 (máx 400) eventos ws=92299
+20:25:27 t=180s abertas=17605 simultâneas=399 (máx 400) eventos ws=113150
+20:25:57 t=210s abertas=20593 simultâneas=381 (máx 400) eventos ws=142754
+20:26:27 t=240s abertas=23594 simultâneas=381 (máx 400) eventos ws=165631
+20:26:57 t=270s abertas=26594 simultâneas=380 (máx 400) eventos ws=191180
+20:27:27 fim da geração: 29588 abertas, 412 puladas (teto), esperando as conexões terminarem
+20:31:00 relógio no fim: 1.501987ms (deriva -5.405183ms)
+20:31:00 dados em tmp/load/raw/h3-433c-mac5

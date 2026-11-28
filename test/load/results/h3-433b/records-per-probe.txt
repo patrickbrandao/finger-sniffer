@@ -1,0 +1,18 @@
+# Registros por probe: (tipo, erro no cliente, registros do probe, requisições no registro quando 1, requisições do cliente) contagem.
+# Registros de /api/v1/connections?src_ip=<Mac>&since&until&limit=1000 (paginado por started), cruzados com o conns.csv.
+# 10 min: dois dumps (23:41:47 e 23:44:26 UTC, união por conn_id); os 10 935 com 0 são os dos primeiros 109,3 s, já fora do banco pelo
+# expurgo por tamanho (FS_STORE_MAX_BYTES, purged_total{reason=size}) antes do 1º dump.
+# h3-433c-mac5 (5 min)
+('h3', 'err', 1, 1, '0') 4
+('h3', 'ok', 1, 3, '3') 29581
+('h3', 'ok', 2, None, '3') 3
+sem probe (órfãos) por (l4, proto, dst_port): {('udp', 'quic', 8443): 1}
+registros de probes de outra rodada: 0
+registros com mais de 6 s (pausa do cliente ou close perdido, num registro só): 326
+# h3-433c-mac10 (10 min)
+('h3', 'err', 1, 0, '0') 4
+('h3', 'ok', 0, None, '3') 10935
+('h3', 'ok', 1, 3, '3') 48856
+sem probe (órfãos) por (l4, proto, dst_port): {}
+registros de probes de outra rodada: 0
+registros com mais de 6 s (pausa do cliente ou close perdido, num registro só): 117
