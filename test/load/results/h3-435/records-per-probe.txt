@@ -1,0 +1,5 @@
+('h3', 'err', 1, 0, '0') 3
+('h3', 'ok', 1, 3, '3') 29987
+sem probe (órfãos) por (l4, proto, dst_port): {}
+registros de probes de outra rodada: 0
+registros com mais de 6 s (close do cliente perdido, fechado pela ociosidade): 15
