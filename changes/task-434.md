@@ -1,0 +1,1 @@
+- store: o pedido de `conn_id` de uma conexão QUIC nova (DCID no fluxo) com a anterior da mesma 5-tupla ainda aberta ganha uma reserva própria, em vez do ID da anterior (task 434).
