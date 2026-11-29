@@ -84,6 +84,17 @@ dos 4 procurados, 2 estavam no registro anterior da mesma porta. O caso do Mac �
 21 000): a hipótese de perda de UDP pelo IPv6 do Mac fica descartada. A loopback não exercita o capture nem o
 caminho de produção (sem pacotes, a conexão é só de eventos), mas mostra o mesmo defeito de correlação ampliado.
 
+## Registros por probe h3 depois das tasks 434 e 435
+
+Método da seção seguinte, em `v0.5.2-141-g954308c` (`main` `954308c`, tasks 434 e 435; `versions_match`; `run.sh` normal),
+2026-11-29 01:18:45–01:25:40 UTC, sozinha no finger-01 (`/tmp/fs-load-running` com token `tester-435m`, removida no fim);
+registros listados por `src_ip` do Mac logo ao fim da geração (01:25:18) e de novo ao fim da rodada (01:25:42, mesma
+contagem). Brutos em [`results/h3-435`](results/h3-435/).
+
+| Origem | Probes | Sem registro | 1 registro com 3 requisições | Mais de 1 registro | `quic` sem probe |
+| --- | --- | --- | --- | --- | --- |
+| Mac por IPv6, só h3, 5 min (01:18:45–01:23:45) | 29 990 abertas (3 erro no cliente, 10 puladas: "falha do cliente aceita") | **0** | 29 987 (os 3 com erro: 1 registro, 0 requisição) | **0** | **0** |
+
 ## Registros por probe h3 depois da task 433
 
 Método da seção seguinte, em `v0.5.2-139-g2f65b32` (`main` `2f65b32`, task 433, deploy completo, `versions_match` e
