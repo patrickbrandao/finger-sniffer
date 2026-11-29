@@ -1,0 +1,8 @@
+# Casos fora de "1 registro por probe" (IPs omitidos; UTC). h3-433c-mac5, todos na volta de uma pausa do cliente (23:24:04–06)
+porta 49629: 01M8J7HWKVSPJES3NSZPKRMVK1 ld07cqkeilluh6p8 23:23:55.900 -> 23:24:02.120 timeout (unknown), 3 req, 21/24 segmentos, dcid 57f78c103284fb4d9998b42cad
+             01M8J7J4RYFQB85THNMHE28NP1 ld07cqkeilluh6p8 23:24:04.254 -> 23:24:05.367 quic_close (client), 0 req, 18/17 segmentos, mesmo dcid_hex
+porta 52235: 01M8J7HXKKWS3V571BDRS67M1Z / 01M8J7J51SNKJ5WS7ZSSTVE54H (ld9j6uxzb6y5l0ke), 2º 23:24:04.538 -> 06.351, 0 req
+porta 54843: 01M8J7HZ1JK385HMQZ4E1JPT32 / 01M8J7J4VFB46P2EYBZFNF6EZ2 (ld7cegyu2sd73rmw), 2º 23:24:04.336 -> 06.293, 0 req
+porta 52841: 01M8J7J21JT2JT49ZBFQ0ERP6J sem probe, quic, 23:24:01.459 -> 23:24:05.273 quic_close, 15/16 segmentos, dcid aa73e9262be24572ceed5c2c87, sem ClientHello
+             01M8J7J4WEPZKZ8XGS90V6RRSZ ldcxw7081wu0im57 quic/h3 23:24:04.989 -> 23:24:05.273, 3 req
+contadores da rodada: quic/h3 +29 587 e quic +4 (4 erros no cliente) e event_only +1 para 29 588 conexões do web

@@ -84,6 +84,32 @@ dos 4 procurados, 2 estavam no registro anterior da mesma porta. O caso do Mac �
 21 000): a hipótese de perda de UDP pelo IPv6 do Mac fica descartada. A loopback não exercita o capture nem o
 caminho de produção (sem pacotes, a conexão é só de eventos), mas mostra o mesmo defeito de correlação ampliado.
 
+## Registros por probe h3 depois da task 433
+
+Método da seção seguinte, em `v0.5.2-139-g2f65b32` (`main` `2f65b32`, task 433, deploy completo, `versions_match` e
+os 6 serviços `ok`; `loadgen` normal pelo `run.sh`), 2026-11-28 23:22–23:56 UTC, sozinha no finger-01
+(`/tmp/fs-load-running` com token `tester-433b`). Uma rodada anterior (2026-11-25, 30 000 de 30 000 com 1 registro)
+ficou sem os brutos da contagem e foi refeita. Antes da 1ª rodada o bot estava `degraded` por "store feed silent"
+(sem tráfego); voltou a `ok` com a carga. Brutos em [`results/h3-433b`](results/h3-433b/).
+
+| Origem | Probes | Sem registro | 1 registro com 3 requisições | Mais de 1 registro | `quic` sem probe |
+| --- | --- | --- | --- | --- | --- |
+| Mac por IPv6, só h3, 5 min (23:22:27–23:27:27) | 29 588 abertas (4 erro no cliente, **412 puladas**: enlace do Mac; "falha do cliente aceita") | **0** de 29 584 | 29 581 | **3** (2 registros) | **1** |
+| Mac por IPv6, só h3, 10 min (23:33:18–23:43:18) | 59 795 abertas (4 erro no cliente, 205 puladas) | 0 nos 48 860 conferidos (ver abaixo) | **48 856** (todos com 3) | **0** | **0** |
+
+- **O close perdido agora fica no registro da conexão** (task 433): 326 registros na de 5 min e 117 na de 10 min
+  passaram de 6 s (pausa do cliente ou close que não chegou) e ficaram num registro só, com as 3 requisições.
+- **10 min:** pelos contadores, `connections_total{quic/h3}` +59 791 e `quic` +4 (os 4 com erro no cliente) para
+  59 795 conexões do web, `event_only_connections` +0: 1 registro por conexão na rodada inteira. A conferência por
+  probe cobre 48 860: o banco chegou ao teto de tamanho (`FS_STORE_MAX_BYTES` de 3 GiB, `purged_total{reason="size"}`)
+  e os registros dos primeiros 109,3 s saíram antes do 1º dump (23:41:47); pelo mesmo motivo a conferência do
+  `loadgen` pelo enlace do Mac deu "1 441 sem registro" (tarde demais, não falta de registro).
+- **5 min: caso novo, 3 + 1 em 29 584** ([`splits.txt`](results/h3-433b/splits.txt)), todos na volta de uma pausa
+  do cliente (23:24:04–06; 271 das conexões do minuto 23:23 duraram mais de 6 s): o 1º registro fecha por `timeout`
+  no último pacote antes da pausa, e os pacotes da mesma conexão depois da pausa abrem outro registro (com pacotes,
+  mesmo `dcid_hex`, 0 requisição, o `quic_close`); num caso o Initial ficou num registro `quic` sem probe e o resto
+  em outro. Tarefa aberta para o dono: **task 435** (implementer-store).
+
 ## Registros por probe h3 depois da task 432
 
 Método da seção seguinte (registros por probe cruzados com o `conns.csv`), com o store em `v0.5.2-137-g7b95d4d`
