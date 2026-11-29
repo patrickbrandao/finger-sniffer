@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -33,11 +34,18 @@ type reservation struct {
 // now é o instante de chegada da requisição; ts é o instante do accept informado pelo produtor.
 // Com o mapa de reservas no teto (reservedFull), a reserva nova é recusada com errReservationsFull.
 func (t *flowTable) connID(l4 uint8, client, server netip.AddrPort, ts, now int64) (id string, reserved bool, err error) {
+	return t.connIDFor(l4, client, server, "", ts, now)
+}
+
+// connIDFor é o connID com o DCID (hex) do primeiro Initial QUIC do pedido, "" sem ele (task 434): a aberta da
+// 5-tupla que não tem esse DCID entre os CIDs dela nem nos eventos dela é a anterior, ainda sem o fim visto, e a
+// conexão do pedido ganha uma reserva própria. Sem DCID (TCP, ou o web não o tem), vale a aberta.
+func (t *flowTable) connIDFor(l4 uint8, client, server netip.AddrPort, dcid string, ts, now int64) (id string, reserved bool, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	k := keyOf(l4, client, server)
 	// Conexão já fechando é a anterior com a mesma 5-tupla: a nova (do accept) ainda vai começar.
-	if c := t.conns[k]; c != nil && !c.closing() {
+	if c := t.conns[k]; c != nil && !c.closing() && !c.otherQUIC(dcid) {
 		return c.id, false, nil
 	}
 	if r, ok := t.reserved[k]; ok && now <= r.expires {
@@ -52,6 +60,15 @@ func (t *flowTable) connID(l4 uint8, client, server netip.AddrPort, ts, now int6
 	r := reservation{id: t.newID(ts), expires: now + reservationTTL.Nanoseconds()}
 	t.reserved[k] = r
 	return r.id, true, nil
+}
+
+// otherQUIC informa se o DCID (hex) de um pedido de conn_id é de outra conexão QUIC que não esta: a conexão tem
+// DCID conhecido e o do pedido não é CID dela nem o dcid_hex dos eventos dela. Chamado com a trava.
+func (c *conn) otherQUIC(dcid string) bool {
+	if dcid == "" || c.l4 != protoUDP || c.quicDCID == "" || c.knownQUICCID(dcid) {
+		return false
+	}
+	return c.app == nil || c.app.h3DCID() != dcid
 }
 
 // reservedFull diz se o mapa de reservas chegou ao teto. No teto, varre as vencidas antes de recusar, no máximo
@@ -100,30 +117,37 @@ func (t *flowTable) reservations() int {
 
 // parseConnIDRequest valida a requisição e devolve a 5-tupla e o instante do accept.
 func parseConnIDRequest(data []byte) (l4 uint8, client, server netip.AddrPort, ts int64, err error) {
+	l4, client, server, _, ts, err = parseConnIDRequestDCID(data)
+	return l4, client, server, ts, err
+}
+
+// parseConnIDRequestDCID é o parseConnIDRequest com o DCID QUIC do fluxo (hex, minúsculo; "" sem ele).
+func parseConnIDRequestDCID(data []byte) (l4 uint8, client, server netip.AddrPort, dcid string, ts int64, err error) {
 	var req event.ConnIDRequest
 	if err = json.Unmarshal(data, &req); err != nil {
-		return 0, client, server, 0, fmt.Errorf("conn_id: %w", err)
+		return 0, client, server, "", 0, fmt.Errorf("conn_id: %w", err)
 	}
+	dcid = strings.ToLower(req.Flow.QUICDCIDHex)
 	switch req.Flow.L4 {
 	case "tcp":
 		l4 = protoTCP
 	case "udp":
 		l4 = protoUDP
 	default:
-		return 0, client, server, 0, fmt.Errorf("conn_id: l4 %q", req.Flow.L4)
+		return 0, client, server, "", 0, fmt.Errorf("conn_id: l4 %q", req.Flow.L4)
 	}
 	if client, err = addrPort(req.Flow.SrcIP, req.Flow.SrcPort); err != nil {
-		return 0, client, server, 0, err
+		return 0, client, server, "", 0, err
 	}
 	if server, err = addrPort(req.Flow.DstIP, req.Flow.DstPort); err != nil {
-		return 0, client, server, 0, err
+		return 0, client, server, "", 0, err
 	}
 	if req.Ts != "" {
 		if when, perr := time.Parse(time.RFC3339Nano, req.Ts); perr == nil {
 			ts = when.UnixNano()
 		}
 	}
-	return l4, client, server, ts, nil
+	return l4, client, server, dcid, ts, nil
 }
 
 // addrPort converte IP e porta; IPv4 mapeado em IPv6 (socket dual-stack) vira IPv4, como nos pacotes.
@@ -162,11 +186,11 @@ func (s *Store) handleConnID(m *nats.Msg) {
 // replyConnID valida a requisição, reserva ou acha o conn_id na tabela de fluxos e devolve a resposta em JSON.
 // now é o instante da chegada da requisição (ns), que conta o prazo da reserva.
 func replyConnID(flows *flowTable, req []byte, now int64) ([]byte, error) {
-	l4, client, server, ts, err := parseConnIDRequest(req)
+	l4, client, server, dcid, ts, err := parseConnIDRequestDCID(req)
 	if err != nil {
 		return nil, err
 	}
-	id, reserved, err := flows.connID(l4, client, server, ts, now)
+	id, reserved, err := flows.connIDFor(l4, client, server, dcid, ts, now)
 	if err != nil {
 		return nil, err
 	}

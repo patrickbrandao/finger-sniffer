@@ -111,30 +111,33 @@ type dirtyConn struct {
 
 // openFor devolve a conexão aberta da 5-tupla que contém ts (com folga antes do início). newer=true diz que o
 // evento QUIC é de uma conexão nova na 5-tupla que os pacotes ainda não abriram (task 432): nem ela nem um registro
-// gravado são dele.
-func (t *flowTable) openFor(k flowKey, ts int64, dcid string) (tg target, ok, newer bool) {
+// gravado são dele. foreign=true diz que a aberta não tem o DCID do evento entre os CIDs dela nem nos eventos dela
+// (task 435): um registro gravado com esse dcid_hex é do evento, se houver (locate).
+func (t *flowTable) openFor(k flowKey, ts int64, dcid string) (tg target, ok, newer, foreign bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	c := t.conns[k]
 	if c == nil || ts < c.started-eventSlack.Nanoseconds() {
-		return target{}, false, false
+		return target{}, false, false, false
 	}
 	if dcid != "" && c.quicDCID != "" && dcid != c.quicDCID {
 		// Evento atrasado da conexão QUIC anterior na mesma 5-tupla (DCID diferente, anterior ao início desta):
 		// pertence à conexão já gravada.
 		if ts < c.started {
-			return target{}, false, false
+			return target{}, false, false, false
 		}
 		// Depois do início desta, com DCID que não é CID dela nem o dos eventos dela: o evento de uma conexão nova
 		// chegou antes dos pacotes do Initial dela (a anterior ainda na tabela, sem o close). Os dois lados precisam
 		// dizer que é outra, para um Initial perdido na captura (quicDCID de outro Initial) não dividir a conexão.
 		if !c.knownQUICCID(dcid) && c.app != nil {
-			if d := c.app.h3DCID(); d != "" && d != dcid {
-				return target{}, false, true
+			d := c.app.h3DCID()
+			if d != "" && d != dcid {
+				return target{}, false, true, false
 			}
+			foreign = d == ""
 		}
 	}
-	return target{id: c.id, open: true, degraded: c.degraded}, true, false
+	return target{id: c.id, open: true, degraded: c.degraded}, true, false, foreign
 }
 
 // h3DCID é o dcid_hex do nível de conexão h3 dos eventos (o DCID do primeiro Initial visto pelo web), "" sem ele.
@@ -278,8 +281,16 @@ func (t *flowTable) resetClaimed(restore bool) {
 func (in *Ingestor) locate(ctx context.Context, tx *sql.Tx, ev appEvent) (target, bool, error) {
 	k := ev.key()
 	dcid := ev.quicDCID()
-	tg, ok, newer := in.flows.openFor(k, ev.ts, dcid)
+	tg, ok, newer, foreign := in.flows.openFor(k, ev.ts, dcid)
 	if ok {
+		if foreign {
+			// A aberta não conhece o DCID do evento: a conexão gravada com esse dcid_hex, sem o close, é a dele (a
+			// anterior, dividida por um Initial novo na porta depois de uma pausa do cliente, task 435).
+			st, found, err := in.storedSameDCID(ctx, tx, ev, dcid, tg.id)
+			if err != nil || found {
+				return st, found, err
+			}
+		}
 		return tg, true, nil
 	}
 	// Nas saídas que mandariam o evento esperar por uma conexão nova (ou não achariam o registro dentro de
@@ -368,16 +379,19 @@ func (in *Ingestor) quicLateSlack() time.Duration { return max(lateSlack, in.flo
 // storedSameDCID acha o registro gravado da 5-tupla cujo http3.dcid_hex é o DCID do evento e que ainda não tem o
 // close h3, com fim até quicLateSlack antes do evento (task 433): o DCID do primeiro Initial identifica a
 // conexão, então o evento é dela mesmo além de lateSlack ou com uma conexão nova na 5-tupla. Registro com o close
-// fica na regra geral (lateSlack): uma conexão nova que repetisse o DCID depois dele não cai nele.
+// fica na regra geral (lateSlack): uma conexão nova que repetisse o DCID depois dele não cai nele. O close
+// handshake_failed do Initial órfão (o web desistiu de esperar o resto do ClientHello, parado numa pausa do
+// cliente) não conta: a mesma conexão ainda pode ser aceita depois (task 435).
 func (in *Ingestor) storedSameDCID(ctx context.Context, tx *sql.Tx, ev appEvent, dcid, exclude string) (target, bool, error) {
 	var tg target
 	var degraded int
 	err := tx.QueryRowContext(ctx, `SELECT conn_id, degraded FROM connections
 		WHERE l4 = ? AND src_ip = ? AND src_port = ? AND dst_ip = ? AND dst_port = ? AND started_ns <= ? AND ended_ns IS NOT NULL
 		AND ended_ns >= ? AND conn_id <> ? AND lower(json_extract(record_json, '$.http3.dcid_hex')) = ?
-		AND json_extract(record_json, '$.http3.close') IS NULL ORDER BY started_ns DESC LIMIT 1`,
+		AND coalesce(json_extract(record_json, '$.http3.close.how'), ?) = ? ORDER BY started_ns DESC LIMIT 1`,
 		l4Name(ev.l4), ev.client.Addr().String(), int(ev.client.Port()), ev.server.Addr().String(), int(ev.server.Port()),
-		ev.ts+eventSlack.Nanoseconds(), ev.ts-in.quicLateSlack().Nanoseconds(), exclude, dcid).Scan(&tg.id, &degraded)
+		ev.ts+eventSlack.Nanoseconds(), ev.ts-in.quicLateSlack().Nanoseconds(), exclude, dcid,
+		event.QUICCloseHandshake, event.QUICCloseHandshake).Scan(&tg.id, &degraded)
 	if errors.Is(err, sql.ErrNoRows) {
 		return target{}, false, nil
 	}

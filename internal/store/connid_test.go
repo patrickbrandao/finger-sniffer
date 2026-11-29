@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -357,5 +358,49 @@ func TestConnIDReservationsCap(t *testing.T) {
 	}
 	if n := in.flows.reservations(); n != 1 {
 		t.Fatalf("reservations after sweep = %d", n)
+	}
+}
+
+// TestConnIDNewQUICWhileOldOpen (task 434): o pedido de conn_id de uma conexão QUIC nova (DCID dela no fluxo) com a
+// anterior da mesma 5-tupla ainda aberta na tabela (sem o fim visto) ganha uma reserva própria; com o DCID da
+// aberta, ou sem DCID, continua o ID da aberta.
+func TestConnIDNewQUICWhileOldOpen(t *testing.T) {
+	in, _ := newTestIngestor(t, nil)
+	runAt(t, in, 100, append([]fakeMsg{udpBatch(quicClient, quicMirror, quicHandshake(dcidA, 0))}, h3RequestsOf(t, dcidA, 30, probeA)...)...)
+	open := in.flows.conns[keyOf(protoUDP, quicClient, quicMirror)].id
+	ask := func(dcid []byte) event.ConnIDReply {
+		t.Helper()
+		flow := event.Flow{
+			L4: "udp", SrcIP: quicClient.Addr().String(), SrcPort: int(quicClient.Port()), DstIP: quicMirror.Addr().String(),
+			DstPort: int(quicMirror.Port()), QUICDCIDHex: hex.EncodeToString(dcid),
+		}
+		req, _ := json.Marshal(event.ConnIDRequest{Flow: flow})
+		data, err := replyConnID(in.flows, req, base+2_000e6)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r event.ConnIDReply
+		if err := json.Unmarshal(data, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := ask(dcidA); r.ConnID != open || r.Reserved {
+		t.Fatalf("same DCID: %+v, want the open %s", r, open)
+	}
+	if r := ask(mirrorSCID); r.ConnID != open || r.Reserved {
+		t.Fatalf("mirror SCID: %+v, want the open %s", r, open)
+	}
+	if r := ask(nil); r.ConnID != open || r.Reserved {
+		t.Fatalf("no DCID: %+v, want the open %s", r, open)
+	}
+	r := ask(dcidB)
+	if r.ConnID == open || !r.Reserved {
+		t.Fatalf("new DCID: %+v, must not get the open %s", r, open)
+	}
+	// Os pacotes da nova (Initial com DCID novo) abrem a conexão com o ID reservado.
+	runAt(t, in, 2_100, udpBatch(quicClient, quicMirror, quicHandshake(dcidB, 2_010)))
+	if c := in.flows.conns[keyOf(protoUDP, quicClient, quicMirror)]; c == nil || c.id != r.ConnID {
+		t.Fatalf("new connection must take the reserved %s", r.ConnID)
 	}
 }

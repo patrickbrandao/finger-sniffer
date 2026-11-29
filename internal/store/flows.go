@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -86,6 +87,9 @@ type conn struct {
 	quicSCIDs                                  []string // SCIDs do espelho nos cabeçalhos longos (hex), até maxQUICCIDs
 	ana                                        *analysis
 	app                                        *appState // eventos de aplicação associados (spec 004)
+	// quicShort são os DCID (bytes crus) dos cabeçalhos curtos do cliente, até maxQUICCIDs: CIDs que o espelho
+	// emitiu em NEW_CONNECTION_ID e que só aparecem assim (task 435).
+	quicShort []string
 	// Usados só pelo laço de ingest (ADR 0034): unstored = a linha em connections foi desfeita com o rollback
 	// do lote que a criou (a reentrega cria outra conn); finalTries = finalizações que falharam.
 	unstored   bool
@@ -247,9 +251,18 @@ func (c *conn) newQUICInitial(dcid string, ts int64) bool {
 	return !c.knownQUICCID(dcid)
 }
 
-// noteQUICCIDs guarda o SCID dos cabeçalhos longos enviados pelo espelho.
+// noteQUICCIDs guarda o SCID dos cabeçalhos longos enviados pelo espelho e o DCID dos cabeçalhos curtos do
+// cliente.
 func (c *conn) noteQUICCIDs(fi frameInfo) {
-	if c.fromClient(fi) || len(c.quicSCIDs) >= maxQUICCIDs {
+	if c.fromClient(fi) {
+		if len(c.quicShort) < maxQUICCIDs {
+			if d, ok := c.quicShortDCID(fi.l4); ok && !slices.Contains(c.quicShort, string(d)) {
+				c.quicShort = append(c.quicShort, string(d))
+			}
+		}
+		return
+	}
+	if len(c.quicSCIDs) >= maxQUICCIDs {
 		return
 	}
 	scid, ok := quicLongSCID(fi.l4)
@@ -257,6 +270,48 @@ func (c *conn) noteQUICCIDs(fi frameInfo) {
 		return
 	}
 	c.quicSCIDs = append(c.quicSCIDs, scid)
+}
+
+// quicShortDCID devolve o DCID de um pacote de cabeçalho curto (udp é o cabeçalho UDP com os dados). O tamanho
+// não vem no cabeçalho: é o dos CIDs do espelho, o do SCID dos cabeçalhos longos dele; sem SCID visto, não há.
+func (c *conn) quicShortDCID(udp []byte) ([]byte, bool) {
+	if len(c.quicSCIDs) == 0 || len(udp) < 9 {
+		return nil, false
+	}
+	p := udp[8:]
+	n := len(c.quicSCIDs[0]) / 2
+	if p[0]&0xc0 != 0x40 || n == 0 || len(p) < 1+n {
+		return nil, false
+	}
+	return p[1 : 1+n], true
+}
+
+// ownsQUIC informa se o pacote do cliente traz um CID desta conexão (task 435): cabeçalho longo com o DCID original
+// ou um SCID do espelho, ou cabeçalho curto com um DCID que o cliente já usou nela ou um SCID do espelho. É a
+// identidade que sobra depois de uma pausa do cliente, quando a 5-tupla sozinha não separa as conexões.
+func (c *conn) ownsQUIC(fi frameInfo) bool {
+	if c.l4 != protoUDP || len(fi.l4) < 9 || !c.fromClient(fi) {
+		return false
+	}
+	if fi.l4[8]&0x80 != 0 {
+		d, ok := quicLongDCID(fi.l4)
+		return ok && d != "" && c.knownQUICCID(d)
+	}
+	d, ok := c.quicShortDCID(fi.l4)
+	if !ok {
+		return false
+	}
+	for _, s := range c.quicShort {
+		if s == string(d) {
+			return true
+		}
+	}
+	return slices.Contains(c.quicSCIDs, hex.EncodeToString(d))
+}
+
+// isQUICFlow informa se o fluxo UDP é QUIC: evento h3 ou cabeçalho longo do espelho visto.
+func (c *conn) isQUICFlow() bool {
+	return c.l4 == protoUDP && (c.app.isQUIC() || len(c.quicSCIDs) > 0)
 }
 
 // quicCIDsKnown informa se o fluxo já viu os CIDs de que um Initial do cliente da mesma conexão poderia vir (task
@@ -581,25 +636,50 @@ func (t *flowTable) handle(fi frameInfo, ts int64) result {
 		newQUIC = c != nil && isInitial && c.fromClient(fi) && c.newQUICInitial(dcid, ts) &&
 			(c.closing() || (c.quicCIDsKnown() && quicFirstInitial(fi.l4)))
 	}
+	// Pacote do cliente com um CID da conexão QUIC anterior da 5-tupla, já gravada, e não da aberta: é da anterior
+	// (task 435). Depois de uma pausa do cliente, o resto da conexão chega com a seguinte já aberta na porta.
+	if c != nil && !newQUIC && fi.proto == protoUDP && c.fromClient(fi) && !c.ownsQUIC(fi) {
+		if old := t.closed[k]; old != nil && old != c && t.quicLate(old, fi, ts) {
+			return t.lateQUIC(old, fi, ts)
+		}
+	}
 	if c != nil && (newQUIC || (isSYN && (c.closing() || (c.established != 0 && c.fromClient(fi))))) {
 		t.drop(k, c)
 		t.finalizing[c.id] = c
 		t.finish(c)
+		if newQUIC && c.isQUICFlow() && !c.isStray() {
+			// Fica para os pacotes com os CIDs dela (quicLate), sem a folga livre dos tardios: o próximo pacote sem
+			// CID dela é da conexão nova.
+			c.lingerUntil = c.endTs()
+			t.closed[k] = c
+		}
 		res.ended, c = c, nil
 	}
 	if c == nil {
 		if old := t.closed[k]; old != nil {
-			// SYN, ou Initial do cliente com DCID novo, é conexão nova; o resto é tardio da gravada
+			// SYN, ou Initial do cliente com DCID novo, é conexão nova; o resto é tardio da gravada (na folga, ou
+			// com um CID dela até a ociosidade QUIC, task 435)
 			fresh := isSYN || (isInitial && old.fromClient(fi) && old.newQUICInitial(dcid, ts))
-			if !fresh && ts <= old.lingerUntil {
+			switch {
+			case !fresh && ts <= old.lingerUntil:
+				if fi.proto == protoUDP && old.ownsQUIC(fi) {
+					// pacote do cliente com um CID dela: a conexão continua, e as respostas do espelho também
+					old.lingerUntil = max(old.lingerUntil, ts+lateLinger.Nanoseconds())
+				}
 				old.observe(fi, ts, t.grace)
 				if fi.proto == protoUDP {
 					old.noteQUICCIDs(fi)
 				}
 				old.analyze(fi, ts, old.fromClient(fi), t)
 				return result{conn: old, late: true}
+			case !fresh && t.quicLate(old, fi, ts):
+				return t.lateQUIC(old, fi, ts)
+			case old.isQUICFlow() && old != res.ended:
+				// Conexão QUIC nova na porta: a gravada fica só para os pacotes com os CIDs dela.
+				old.lingerUntil = min(old.lingerUntil, ts)
+			case old != res.ended:
+				delete(t.closed, k)
 			}
-			delete(t.closed, k)
 		}
 	}
 	if c == nil {
@@ -649,6 +729,26 @@ func (t *flowTable) handle(fi frameInfo, ts int64) result {
 		_, res.hidden = t.hidden[c.id]
 	}
 	return res
+}
+
+// quicLate informa se o pacote do cliente é tardio da conexão QUIC gravada old pela identidade (task 435): um CID
+// dela (ownsQUIC), até a ociosidade QUIC da tabela depois do fim dela, e com a finalização já feita (o pcap gravado
+// recebe os tardios). Chamado com a trava.
+func (t *flowTable) quicLate(old *conn, fi frameInfo, ts int64) bool {
+	if _, fin := t.finalizing[old.id]; fin || ts < old.started || ts > old.endTs()+t.quicIdle.Nanoseconds() {
+		return false
+	}
+	return old.ownsQUIC(fi)
+}
+
+// lateQUIC anexa o pacote à conexão QUIC gravada old (tardio) e abre a folga dos tardios a partir dele: as
+// respostas do espelho vêm logo depois e não trazem CID que as separe. Chamado com a trava.
+func (t *flowTable) lateQUIC(old *conn, fi frameInfo, ts int64) result {
+	old.lingerUntil = max(old.lingerUntil, ts+lateLinger.Nanoseconds())
+	old.observe(fi, ts, t.grace)
+	old.noteQUICCIDs(fi)
+	old.analyze(fi, ts, true, t)
+	return result{conn: old, late: true}
 }
 
 // refund devolve a ficha das novas/s de uma tentativa que virou pacote avulso (spec 004 RF-03), para que
@@ -842,6 +942,23 @@ func quicFirstInitial(udp []byte) bool {
 	}
 	_, err = keys.Open(p, h, -1)
 	return err == nil
+}
+
+// quicLongDCID devolve o DCID (hex) de um pacote QUIC de cabeçalho longo de qualquer tipo, exceto a negociação de
+// versão; udp é o cabeçalho UDP com os dados.
+func quicLongDCID(udp []byte) (string, bool) {
+	if len(udp) < 8+7 {
+		return "", false
+	}
+	p := udp[8:]
+	if p[0]&0x80 == 0 || binary.BigEndian.Uint32(p[1:5]) == 0 {
+		return "", false
+	}
+	n := int(p[5])
+	if n > 20 || len(p) < 6+n {
+		return "", false
+	}
+	return hex.EncodeToString(p[6 : 6+n]), true
 }
 
 // quicLongSCID devolve o SCID (hex) de um pacote QUIC de cabeçalho longo (Initial, 0-RTT, Handshake ou Retry,
